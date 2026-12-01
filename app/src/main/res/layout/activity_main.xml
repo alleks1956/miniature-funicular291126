@@ -104,6 +104,36 @@
                 android:layout_weight="1" />
         </LinearLayout>
 
+        <!-- Битрейт -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Битрейт видео"
+                android:textSize="16sp" />
+
+            <Spinner
+                android:id="@+id/spBitrate"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvBitrateInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:text=""
+            android:textSize="14sp" />
+
         <!-- Поправка экспозиции -->
         <TextView
             android:id="@+id/tvEv"
