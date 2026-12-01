@@ -62,6 +62,7 @@ class BackgroundVideoService : LifecycleService() {
         const val EXTRA_ZOOM = "extra_zoom"                   // Float: зум, 1.0 = без зума
         const val EXTRA_SHUTTER_DENOM = "extra_shutter_denom" // Int: знаменатель выдержки (50 = 1/50), 0 = авто
         const val EXTRA_ISO = "extra_iso"                     // Int: ISO, 0 = авто
+        const val EXTRA_BITRATE = "extra_bitrate"             // Int: целевой битрейт видео, бит/с
         const val EXTRA_WB = "extra_wb"                       // Int: режим баланса белого (WB_*)
 
         // Режимы баланса белого
@@ -73,13 +74,14 @@ class BackgroundVideoService : LifecycleService() {
 
         const val DEFAULT_EV = -0.5f
         const val DEFAULT_ZOOM = 1.0f
+        const val DEFAULT_BITRATE = 28_000_000
 
         private const val TAG = "VideoService"
         private const val CHANNEL_ID = "video_record_channel"
         private const val NOTIFICATION_ID = 101
 
         // Запись режется на файлы примерно по 4 ГБ (около 19 минут при 28 Мбит/с)
-        private const val SEGMENT_SIZE_BYTES = 4_000_000_000L
+        const val SEGMENT_SIZE_BYTES = 4_000_000_000L
 
         // Страховочный лимит wake lock: ожидание старта и запись вместе
         private const val WAKE_LOCK_TIMEOUT_MS = 24 * 60 * 60 * 1000L
@@ -138,6 +140,7 @@ class BackgroundVideoService : LifecycleService() {
     private var shutterDenom = 0
     private var manualIso = 0
     private var wbCode = WB_DAYLIGHT
+    private var targetBitrate = DEFAULT_BITRATE
 
     private var scheduled = false
     private var stopRequested = false
@@ -187,6 +190,7 @@ class BackgroundVideoService : LifecycleService() {
         shutterDenom = intent?.getIntExtra(EXTRA_SHUTTER_DENOM, 0) ?: 0
         manualIso = intent?.getIntExtra(EXTRA_ISO, 0) ?: 0
         wbCode = intent?.getIntExtra(EXTRA_WB, WB_DAYLIGHT) ?: WB_DAYLIGHT
+        targetBitrate = intent?.getIntExtra(EXTRA_BITRATE, DEFAULT_BITRATE) ?: DEFAULT_BITRATE
         val startAt = intent?.getLongExtra(EXTRA_START_AT, 0L) ?: 0L
         val stopAt = intent?.getLongExtra(EXTRA_STOP_AT, 0L) ?: 0L
 
@@ -345,7 +349,7 @@ class BackgroundVideoService : LifecycleService() {
 
                 val recorder = Recorder.Builder()
                     .setQualitySelector(qualitySelector)
-                    .setTargetVideoEncodingBitRate(28_000_000)
+                    .setTargetVideoEncodingBitRate(targetBitrate)
                     .build()
 
                 val videoCaptureBuilder = VideoCapture.Builder(recorder)

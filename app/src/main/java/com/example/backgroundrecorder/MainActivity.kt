@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaCodecList
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -19,6 +20,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -28,6 +30,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spShutter: Spinner
     private lateinit var spIso: Spinner
     private lateinit var spWb: Spinner
+    private lateinit var spBitrate: Spinner
+    private lateinit var tvBitrateInfo: TextView
     private lateinit var tvEv: TextView
     private lateinit var seekEv: SeekBar
     private lateinit var tvStartTime: TextView
@@ -60,6 +64,9 @@ class MainActivity : AppCompatActivity() {
         BackgroundVideoService.WB_FLUORESCENT,
         BackgroundVideoService.WB_CLOUDY
     )
+
+    // Доступные значения битрейта в Мбит/с (заполняется по возможностям кодека устройства)
+    private var bitrateOptions: IntArray = intArrayOf(DEFAULT_BITRATE_MBPS)
 
     // Выбранные часы и минуты таймеров (null = не задано)
     private var startHour: Int? = null
@@ -107,6 +114,8 @@ class MainActivity : AppCompatActivity() {
         spShutter = findViewById(R.id.spShutter)
         spIso = findViewById(R.id.spIso)
         spWb = findViewById(R.id.spWb)
+        spBitrate = findViewById(R.id.spBitrate)
+        tvBitrateInfo = findViewById(R.id.tvBitrateInfo)
         tvEv = findViewById(R.id.tvEv)
         seekEv = findViewById(R.id.seekEv)
         tvStartTime = findViewById(R.id.tvStartTime)
@@ -134,6 +143,7 @@ class MainActivity : AppCompatActivity() {
         setupSpinner(spShutter, shutterLabels, KEY_SHUTTER, 0)
         setupSpinner(spIso, isoLabels, KEY_ISO, 0)
         setupSpinner(spWb, wbLabels, KEY_WB, 0)
+        setupBitrateSpinner()
 
         // Поправка экспозиции: шаг 0.5 EV, диапазон от -3.0 до +3.0
         seekEv.progress = prefs.getInt(KEY_EV_PROGRESS, DEFAULT_EV_PROGRESS)
@@ -212,6 +222,70 @@ class MainActivity : AppCompatActivity() {
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
+    }
+
+    /** Максимальный битрейт H.264-кодировщика устройства в Мбит/с. */
+    private fun maxEncoderBitrateMbps(): Int {
+        return try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { info ->
+                    info.isEncoder && info.supportedTypes.any { it.equals("video/avc", ignoreCase = true) }
+                }
+                .maxOfOrNull { info ->
+                    info.getCapabilitiesForType("video/avc").videoCapabilities.bitrateRange.upper / 1_000_000
+                } ?: DEFAULT_BITRATE_MBPS
+        } catch (e: Exception) {
+            DEFAULT_BITRATE_MBPS
+        }
+    }
+
+    /** Список битрейтов: от 12 Мбит/с до максимума, который поддерживает кодировщик телефона. */
+    private fun setupBitrateSpinner() {
+        val maxMbps = maxOf(MIN_BITRATE_MBPS, maxEncoderBitrateMbps())
+        val options = BITRATE_STEPS_MBPS.filter { it <= maxMbps }.toMutableList()
+        if (options.isEmpty() || maxMbps > options.last()) options.add(maxMbps)
+        bitrateOptions = options.toIntArray()
+
+        val labels = bitrateOptions.mapIndexed { index, mbps ->
+            if (index == bitrateOptions.lastIndex) "$mbps Мбит/с (макс.)" else "$mbps Мбит/с"
+        }.toTypedArray()
+
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spBitrate.adapter = adapter
+
+        // Выбор хранится в Мбит/с, поэтому остаётся корректным при смене списка
+        val saved = prefs.getInt(KEY_BITRATE_MBPS, DEFAULT_BITRATE_MBPS)
+        val index = bitrateOptions.indices.minByOrNull { abs(bitrateOptions[it] - saved) } ?: 0
+        spBitrate.setSelection(index)
+        updateBitrateInfo()
+
+        spBitrate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                prefs.edit().putInt(KEY_BITRATE_MBPS, bitrateOptions[position]).apply()
+                updateBitrateInfo()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    private fun currentBitrateMbps(): Int {
+        return bitrateOptions.getOrElse(spBitrate.selectedItemPosition) { DEFAULT_BITRATE_MBPS }
+    }
+
+    /** Оценка объёма и длительности одного файла для выбранного битрейта. */
+    private fun updateBitrateInfo() {
+        val bitsPerSecond = currentBitrateMbps() * 1_000_000.0 * BITRATE_OVERSHOOT + AUDIO_BITRATE_BPS
+        val bytesPerSecond = bitsPerSecond / 8.0
+        val gbPerHour = bytesPerSecond * 3600.0 / 1e9
+        val minutesPerFile = BackgroundVideoService.SEGMENT_SIZE_BYTES / bytesPerSecond / 60.0
+        tvBitrateInfo.text = String.format(
+            Locale.US,
+            "≈ %.1f ГБ в час, один файл ≈ %.0f мин (паузы между файлами при смене)",
+            gbPerHour,
+            minutesPerFile
+        )
     }
 
     private fun currentZoom(): Float = ZOOM_MIN + seekZoom.progress * ZOOM_STEP
@@ -294,6 +368,7 @@ class MainActivity : AppCompatActivity() {
         spShutter.isEnabled = settingsEnabled
         spIso.isEnabled = settingsEnabled
         spWb.isEnabled = settingsEnabled
+        spBitrate.isEnabled = settingsEnabled
         seekEv.isEnabled = settingsEnabled
         btnPickStart.isEnabled = settingsEnabled
         btnClearStart.isEnabled = settingsEnabled
@@ -328,6 +403,7 @@ class MainActivity : AppCompatActivity() {
             .putExtra(BackgroundVideoService.EXTRA_SHUTTER_DENOM, shutterValues[spShutter.selectedItemPosition])
             .putExtra(BackgroundVideoService.EXTRA_ISO, isoValues[spIso.selectedItemPosition])
             .putExtra(BackgroundVideoService.EXTRA_WB, wbValues[spWb.selectedItemPosition])
+            .putExtra(BackgroundVideoService.EXTRA_BITRATE, currentBitrateMbps() * 1_000_000)
             .putExtra(BackgroundVideoService.EXTRA_START_AT, startAt)
             .putExtra(BackgroundVideoService.EXTRA_STOP_AT, stopAt)
         ContextCompat.startForegroundService(this, intent)
@@ -364,6 +440,7 @@ class MainActivity : AppCompatActivity() {
         const val KEY_SHUTTER = "shutter_index"
         const val KEY_ISO = "iso_index"
         const val KEY_WB = "wb_index"
+        const val KEY_BITRATE_MBPS = "bitrate_mbps"
 
         const val EV_STEP = 0.5f
         const val EV_ZERO_PROGRESS = 6      // положение ползунка для 0 EV
@@ -371,5 +448,12 @@ class MainActivity : AppCompatActivity() {
 
         const val ZOOM_MIN = 1.0f
         const val ZOOM_STEP = 0.5f
+
+        const val DEFAULT_BITRATE_MBPS = 28
+        const val MIN_BITRATE_MBPS = 12
+        val BITRATE_STEPS_MBPS = intArrayOf(12, 16, 20, 24, 28, 32, 40, 50, 60, 80, 100, 120)
+        const val AUDIO_BITRATE_BPS = 128_000
+        // Кодировщик в среднем превышает целевой битрейт примерно на 10% (при 28 Мбит/с файл 4 ГБ набирался за ~17 мин)
+        const val BITRATE_OVERSHOOT = 1.1
     }
 }
